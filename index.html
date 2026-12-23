@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>一份冬日礼物</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;background:radial-gradient(ellipse at 50% 30%,#243c5a,#070f22 75%);color:#fff1cf;font:15px system-ui}
+main{text-align:center;width:min(86vw,440px)}h1{font:normal clamp(27px,6vw,40px) Georgia,serif}p{line-height:1.75;color:#d4deed}i{font-style:normal;font-size:34px;color:#ffdfa8}progress{width:85%;height:8px;accent-color:#e4bd7f}
+button{padding:9px 18px;border:1px solid #e4bd7f80;border-radius:20px;background:#1a2e47;color:inherit;font:inherit}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}[hidden]{display:none}
+</style>
+</head>
+<body>
+<main><i aria-hidden="true">❄</i><h1>一份冬日礼物</h1><p id="status" role="status">正在拆开信封……</p>
+<progress id="progress" aria-label="加载进度" hidden></progress><button id="retry" hidden>重新加载</button></main>
+<script>
+const status = document.getElementById('status');
+const bar = document.getElementById('progress');
+const retry = document.getElementById('retry');
+retry.onclick = () => location.reload();
+(async () => {
+  const hex = location.hash.slice(1);
+  if (!/^[\da-f]{64}$/i.test(hex)) {
+    status.textContent = '请打开收到的完整链接，保留末尾 # 后的内容。';
+    return;
+  }
+  if (!globalThis.crypto?.subtle) {
+    status.textContent = '当前环境无法打开礼物，请将完整链接复制到手机或电脑的系统浏览器。';
+    return;
+  }
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(hex.match(/../g), v => parseInt(v, 16)), 'AES-GCM', false, ['decrypt']);
+  let received = 0;
+  async function load(name, report = false) {
+    const response = await fetch('media/' + name);
+    if (!response.ok) throw new Error('download');
+    let bytes;
+    if (report && response.body) {
+      const reader = response.body.getReader(), chunks = [];
+      let size = 0;
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        size += value.length;
+        received += value.length;
+        bar.value = received;
+        chunks.push(value);
+      }
+      bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    } else bytes = new Uint8Array(await response.arrayBuffer());
+    return crypto.subtle.decrypt({name: 'AES-GCM', iv: bytes.subarray(0, 12)}, key, bytes.subarray(12));
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(await load('gift.bin')));
+  const {assets, gift, html} = manifest;
+  const urls = [];
+  status.textContent = '正在下载雪景和音乐，首次打开请稍等。';
+  bar.max = assets.reduce((n, asset) => n + asset.size, 0);
+  bar.value = 0;
+  bar.hidden = false;
+  let next = 0;
+  await Promise.all(Array.from({length: 4}, async () => {
+    while (next < assets.length) {
+      const i = next++, {file, mime} = assets[i];
+      urls[i] = URL.createObjectURL(new Blob([await load(file, true)], {type: mime}));
+    }
+  }));
+  const revive = value => Array.isArray(value) ? value.map(revive) :
+    value && typeof value === 'object' ? ('$asset' in value ? urls[value.$asset] :
+      Object.fromEntries(Object.entries(value).map(([k, v]) => [k, revive(v)]))) : value;
+  const frame = document.createElement('iframe');
+  frame.title = '冬日贺卡';
+  frame.allow = 'autoplay';
+  frame.srcdoc = html.replace('__DATA__', () => JSON.stringify(revive(gift)).replaceAll('<', '\\u003c'));
+  document.body.append(frame);
+  document.querySelector('main').hidden = true;
+})().catch(error => {
+  bar.hidden = true;
+  const wrongKey = error.name === 'OperationError';
+  status.textContent = wrongKey ? '无法解锁，请核对链接是否完整。' : '暂时无法加载，请检查网络后重试，或复制完整链接到系统浏览器。';
+  retry.hidden = wrongKey;
+});
+</script>
+</body>
+</html>
